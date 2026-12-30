@@ -16,8 +16,9 @@ local PEOPLE = {
     [61772] = true, -- Tenris Mirkblood
     [80202] = true, -- Kathy Wake
 }
+local CLOSER = 5  -- yards nearer before a rare passes the one above it, so two cards never flicker
 
-local near, byGUID = {}, {} -- the rares followed, oldest first, and each by its GUID
+local near, byGUID = {}, {} -- the rares followed, in the order of the cards, and each by its GUID
 local away, closed = {}, {} -- GUID -> when it left your view; GUID -> true once you closed its card
 local names, namesOf = {}, nil -- the names Look asks for, and the zone they are of
 local hub = CreateFrame("Frame")
@@ -55,7 +56,7 @@ local function Place(e)
     local north, west, _, map = C_PlayerInfo.UnitPosition(e.guid)
     if north then e.north, e.west, e.map = north, west, map end
 end
--- For the card's arrow on each frame; note: into the records too, for the minimap button's list.
+-- For the cards' arrows on each frame; note: into the records too, for the minimap button's list.
 function R.Places(note)
     for i = 1, #near do
         local e = near[i]
@@ -65,17 +66,41 @@ function R.Places(note)
         end
     end
 end
--- The one for the card: the newest in view, else the newest that left it.
-function R.Pick()
-    local gone
-    for i = #near, 1, -1 do
+-- How far each is, over the ground, and which way (counter-clockwise from north).
+function R.Measure()
+    R.Places()
+    local north, west = C_PlayerInfo.UnitPosition("player")
+    if not north then return end -- a loading screen
+    for i = 1, #near do
         local e = near[i]
-        if not e.closed then
-            if e.visible then return e end
-            gone = gone or e
+        if e.north then
+            local up, left = e.north - north, e.west - west
+            e.yards, e.bearing = math.sqrt(up * up + left * left), math.atan2(left, up)
         end
     end
-    return gone
+end
+-- Those in view first, the nearest on top. True when the order changed.
+local function Before(a, b)
+    if a.visible ~= b.visible then return a.visible end
+    return (a.yards or 9999) < (b.yards or 9999) - CLOSER
+end
+function R.Sort()
+    local moved = false
+    for i = 2, #near do
+        local e, j = near[i], i
+        while j > 1 and Before(e, near[j - 1]) do
+            near[j], j, moved = near[j - 1], j - 1, true
+        end
+        near[j] = e
+    end
+    return moved
+end
+-- The first `most` you did not close, into `list`.
+function R.Shown(list, most)
+    table.wipe(list)
+    for i = 1, #near do
+        if not near[i].closed and #list < most then list[#list + 1] = near[i] end
+    end
 end
 
 -- Their view and their health, by GUID: no token names them (### frame:RegisterGUIDEvent).
