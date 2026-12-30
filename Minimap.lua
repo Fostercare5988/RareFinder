@@ -1,10 +1,13 @@
--- RareFinder: the minimap button. Point: the rares of the zone you are in; click: the sound on
--- or off; right-click: the page; drag: round the minimap, the angle saved. AutoLazy's tray
--- takes it in like any other minimap button.
+-- RareFinder: the minimap button. Point: the rares of the zone you are in, when the killed ones
+-- are back, and the creatures whose drop starts a quest; click: the sound on or off; right-click:
+-- the page; drag: round the minimap, the angle saved. AutoLazy's tray takes it in like any other
+-- minimap button.
 local _, R = ...
 local db = R.db
 local RADIUS = 80 -- UNVERIFIED with a square minimap (Tweaks): there the tray holds it
-local ROWS = 25   -- the game's tooltip has 30 lines (GameTooltipTemplate.xml:539)
+local ROWS = 26   -- the game's tooltip has 30 lines (GameTooltipTemplate.xml:539), four not for names
+local WHITE, GOLD, GREEN = { 1, 1, 1 }, { 1, 0.82, 0 }, { 0.35, 1, 0.45 }
+local GREY, DARK = { 0.62, 0.62, 0.62 }, { 0.5, 0.5, 0.5 }
 
 local button = CreateFrame("Button", "RareFinder_Minimap", Minimap)
 
@@ -22,32 +25,49 @@ local function Drag()
     Place()
 end
 
--- "12 min ago", by this computer's clock.
+-- "12 m ago", by this computer's clock.
 local function Ago(at)
-    local minutes = math.floor((time() - at) / 60)
-    if minutes < 1 then return "just now" end
-    if minutes < 60 then return minutes .. " min ago" end
-    if minutes < 1440 then return math.floor(minutes / 60) .. " h ago" end
-    local days = math.floor(minutes / 1440)
-    return days == 1 and "yesterday" or days .. " days ago"
+    local seconds = time() - at
+    return seconds < 60 and "just now" or R.Time(seconds) .. " ago"
 end
--- A record in words. The spot is on this zone's map; one you saw from another zone names that.
-local function Words(r, zone)
-    if r.killed then return "killed " .. Ago(r.at) end
+-- What you know of a creature, its colour, and that of the name. When a killed one is back is by
+-- the list (Respawn.lua), so "~", and only out in the world. The spot is on this zone's map; one
+-- you saw from another zone names that.
+local function Words(name, zone)
+    local r = R.Seen()[name]
+    if not r then return "not seen yet", DARK, GREY end
+    if r.killed then
+        local back = R.open and R.RESPAWN[name]
+        if not back then return "killed " .. Ago(r.at), GOLD, WHITE end
+        local left = r.at + back - time()
+        if left > 0 then return "back in ~" .. R.Time(left), GREY, WHITE end
+        return "can be back now", GREEN, WHITE
+    end
     local where = r.zone ~= zone and C_Map.GetAreaInfo(r.zone)
-    return "seen " .. Ago(r.at) .. (where and " in " .. where or r.x and " at " .. r.x .. ", " .. r.y or "")
+    where = where and " in " .. where or r.x and " at " .. r.x .. ", " .. r.y or ""
+    return "seen " .. Ago(r.at) .. where, GOLD, WHITE
+end
+local function Row(name, words, color, nameColor)
+    GameTooltip:AddDoubleLine(name, words, nameColor[1], nameColor[2], nameColor[3], unpack(color))
 end
 
--- The zone's rares: those you have met, the latest first, then the rest by name.
+-- The zone's rares: those you have met, the latest first, then the rest by name. In the same
+-- order below them the others whose drop starts a quest.
 local function Tip()
     R.Places(true) -- one in view was seen just now
     local zone, seen = C_Map.GetBestMapForUnit("player"), R.Seen()
-    local rows = R.Names(zone)
-    table.sort(rows, function(a, b)
+    local function Latest(a, b)
         local at, bt = seen[a] and seen[a].at or 0, seen[b] and seen[b].at or 0
         if at ~= bt then return at > bt end
         return a < b
-    end)
+    end
+    local rares, others = R.Names(zone), {}
+    for _, name in ipairs(R.Droppers(zone)) do
+        if not tContains(rares, name) then others[#others + 1] = name end
+    end
+    table.sort(rares, Latest)
+    table.sort(others, Latest)
+    local rows = ROWS - (others[1] and #others + 1 or 0)
     GameTooltip:SetOwner(button, "ANCHOR_LEFT")
     if db.sound then
         GameTooltip:AddDoubleLine("RareFinder", "sound on", 1, 0.82, 0, 0.35, 1, 0.45)
@@ -55,18 +75,22 @@ local function Tip()
         GameTooltip:AddDoubleLine("RareFinder", "sound off", 1, 0.82, 0, 0.6, 0.6, 0.6)
     end
     GameTooltip:AddLine(GetRealZoneText(), 1, 0.62, 0.22)
-    for i = 1, math.min(#rows, ROWS) do
-        local r = seen[rows[i]]
-        if r then
-            GameTooltip:AddDoubleLine(rows[i], Words(r, zone), 1, 1, 1, 1, 0.82, 0)
-        else
-            GameTooltip:AddDoubleLine(rows[i], "not seen yet", 0.62, 0.62, 0.62, 0.5, 0.5, 0.5)
-        end
+    for i = 1, math.min(#rares, rows) do Row(rares[i], Words(rares[i], zone)) end
+    if #rares > rows then
+        GameTooltip:AddLine("and " .. #rares - rows .. " more", unpack(GREY))
+    elseif #rares == 0 then
+        GameTooltip:AddLine("No rares known here.", unpack(GREY))
     end
-    if #rows > ROWS then
-        GameTooltip:AddLine("and " .. #rows - ROWS .. " more", 0.62, 0.62, 0.62)
-    elseif #rows == 0 then
-        GameTooltip:AddLine("No rares known here.", 0.62, 0.62, 0.62)
+    if others[1] then GameTooltip:AddLine("Quest drops", 1, 0.62, 0.22) end
+    for _, name in ipairs(others) do
+        local drop = R.Drop(name)
+        if drop == "done" then
+            Row(name, "quest done", DARK, GREY)
+        elseif drop == "have" then
+            Row(name, "you have its drop", DARK, GREY)
+        else
+            Row(name, Words(name, zone))
+        end
     end
     GameTooltip:AddLine("Click: sound on or off. Right-click: settings. Drag: move.", 1, 1, 1)
     GameTooltip:Show()

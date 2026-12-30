@@ -1,9 +1,9 @@
--- RareFinder: finding. A creature is checked when it comes into view; a rare is then followed
--- until it dies, or has been out of view for a while.
+-- RareFinder: finding. A creature is checked when it comes into view; a rare, or one with a quest
+-- drop (Quests.lua), is then followed until it dies or has been out of view for a while.
 local _, R = ...
 local db = R.db
-local KEEP = 30   -- seconds the card stays, grey, after a rare left your view
-local QUIET = 300 -- seconds out of view before the same rare sounds again, or returns once closed
+local KEEP = 30   -- seconds the card stays, grey, after its creature left your view or died
+local QUIET = 300 -- seconds out of view before the same one sounds again, or returns once closed
 -- Rare by rank, but quest givers and city people: some can be attacked by the other faction.
 local PEOPLE = {
     [15185] = true, -- Brood of Nozdormu
@@ -16,14 +16,14 @@ local PEOPLE = {
     [61772] = true, -- Tenris Mirkblood
     [80202] = true, -- Kathy Wake
 }
-local CLOSER = 5  -- yards nearer before a rare passes the one above it, so two cards never flicker
+local CLOSER = 5  -- yards nearer before one passes the one above it, so two cards never flicker
 
-local near, byGUID = {}, {} -- the rares followed, in the order of the cards, and each by its GUID
+local near, byGUID = {}, {} -- those followed, in the order of the cards, and each by its GUID
 local away, closed = {}, {} -- GUID -> when it left your view; GUID -> true once you closed its card
 local names, namesOf = {}, nil -- the names Look asks for, and the zone they are of
 local hub = CreateFrame("Frame")
 
--- This realm's rares by name: { zone, x, y, at, killed }.
+-- This realm's creatures by name: { zone, x, y, at, killed, quest }. quest: no rare, only a drop.
 function R.Seen()
     local realm = GetRealmName()
     db.realms[realm] = db.realms[realm] or {}
@@ -36,17 +36,19 @@ function R.Names(zone)
         all[#all + 1], listed[name] = name, true
     end
     for name, r in pairs(R.Seen()) do
-        if r.zone == zone and not listed[name] then all[#all + 1] = name end
+        if r.zone == zone and not r.quest and not listed[name] then all[#all + 1] = name end
     end
     return all
 end
 -- The record, one per name: the latest sight, or the kill. The spot is on the map of the zone
--- you saw it from (### C_Map.GetMapPosFromWorldPos); inside a dungeon there is none.
+-- you saw it from (### C_Map.GetMapPosFromWorldPos); inside a dungeon there is none. One that only
+-- matters for a quest in your log is in no list, so nothing is kept of it.
 local function Note(e, killed)
+    if not (e.rare or R.Starts(e.name)) then return end
     local seen = R.Seen()
     if not seen[e.name] then namesOf = nil end
     local spot = e.north and select(2, C_Map.GetMapPosFromWorldPos(e.map, { x = e.north, y = e.west }, e.zone))
-    seen[e.name] = { zone = e.zone, at = time(), killed = killed,
+    seen[e.name] = { zone = e.zone, at = time(), killed = killed, quest = not e.rare or nil,
         x = spot and math.round(spot.x * 100), y = spot and math.round(spot.y * 100) }
 end
 
@@ -123,20 +125,26 @@ local function Drop(e)
     Follow()
     R.Draw()
 end
+-- Its card stays grey for a while, unless you closed it.
+local function Fade(e)
+    if e.closed then return Drop(e) end
+    if e.timer then e.timer:Cancel() end
+    e.timer = C_Timer.NewTimer(KEEP, function() e.timer = nil; Drop(e) end)
+    R.Draw()
+end
 -- Dead: the next one to stand there is news again.
 local function Died(e)
     away[e.guid], closed[e.guid] = nil, nil
     Place(e)
     Note(e, true)
-    Drop(e)
+    e.visible, e.killed = false, true
+    Fade(e)
 end
 local function Left(e)
     e.visible = false
     away[e.guid] = GetTime()
     Note(e)
-    if e.closed then return Drop(e) end
-    e.timer = C_Timer.NewTimer(KEEP, function() e.timer = nil; Drop(e) end)
-    R.Draw()
+    Fade(e)
 end
 local function Back(e)
     e.visible = true
@@ -151,16 +159,20 @@ function R.Close(e)
     R.Draw()
 end
 
--- A hunter's pet that was a rare reads normal: the rank of a pet is 0 (WoW.exe, 0x605620).
+-- A hunter's pet that was a rare reads normal: the rank of a pet is 0 (WoW.exe, 0x605620). A pet
+-- or a player can have the name of one with a quest drop, too.
 local function Check(guid)
-    local rank = UnitClassification(guid)
-    if rank ~= "rare" and rank ~= "rareelite" then return end
+    local rank, name = UnitClassification(guid), UnitName(guid)
+    local rare, drop = rank == "rare" or rank == "rareelite", R.Drop(name)
+    if not (rare or drop) then return end
     guid = UnitGUID(guid) -- one spelling for both DLLs
-    if byGUID[guid] or UnitIsDead(guid) or not UnitCanAttack("player", guid)
-        or PEOPLE[C_CreatureInfo.GetCreatureID(guid)] then return end
+    local last = byGUID[guid]
+    if last and not last.killed or UnitIsDead(guid) or not UnitCanAttack("player", guid)
+        or UnitPlayerControlled(guid) or PEOPLE[C_CreatureInfo.GetCreatureID(guid)] then return end
+    if last then Drop(last) end -- alive again before its grey card went
     local known = away[guid] and GetTime() - away[guid] <= QUIET
     if not known then closed[guid] = nil end
-    local e = { guid = guid, name = UnitName(guid), level = UnitLevel(guid), elite = rank == "rareelite",
+    local e = { guid = guid, name = name, level = UnitLevel(guid), rare = rare, elite = rank == "rareelite",
         display = GetUnitField(guid, "displayId"), zone = C_Map.GetBestMapForUnit("player"),
         visible = true, closed = closed[guid] }
     byGUID[guid], near[#near + 1] = e, e
@@ -168,7 +180,9 @@ local function Check(guid)
     Note(e)
     Follow()
     R.Draw()
-    if not known then
+    -- One you have nothing to get from is silent. So is a drop that starts a quest until the list
+    -- of finished quests is here, a moment after a login: you may have done that one.
+    if not known and (rare or drop == "need" or drop == "start" and C_QuestLog.GetAllCompletedQuestIDs()[1]) then
         R.Horn()
         FlashClientIcon() -- only while another window is in front (### FlashClientIcon)
     end
@@ -183,7 +197,10 @@ local waiting
 local Look = C_FunctionContainers.CreateCallback(function()
     waiting = false
     local zone = C_Map.GetBestMapForUnit("player")
-    if zone ~= namesOf then names, namesOf = R.Names(zone), zone end
+    if zone ~= namesOf then
+        names, namesOf = R.Names(zone), zone
+        for _, name in ipairs(R.Droppers(zone, true)) do names[#names + 1] = name end
+    end
     for i = 1, #names do
         local unit = UnitTokenFromName(names[i], true)
         if unit then Check(unit) end
@@ -194,12 +211,25 @@ local function LookSoon()
     waiting = true
     C_Timer.After(2, Look)
 end
+-- What creatures drop for you may have changed (Quests.lua, or the page's switch): the cards of
+-- those that drop nothing any more go, the others say it. look: so has who is looked for.
+function R.Recheck(look)
+    for i = #near, 1, -1 do
+        local e = near[i]
+        if not e.rare and not R.Drop(e.name) then Drop(e) end
+    end
+    if near[1] then R.Draw() end
+    if look then namesOf = nil end
+    if look and R.open then LookSoon() end
+end
 
 -- A loading screen tells nothing of the units it leaves behind (### UNIT_VISIBILITY_CHANGED
 -- event): start over. Battlegrounds and arenas (both "pvp", Map.dbc) have no rares and a crowd
 -- that changes shape all the time, so nothing is listened to there.
 local function Enter()
     R.Places(true)
+    local _, kind = GetInstanceInfo()
+    R.open = kind == "none" -- out in the world: only there creatures come back by themselves
     for i = #near, 1, -1 do
         local e = near[i]
         if e.timer then e.timer:Cancel() end
@@ -208,10 +238,11 @@ local function Enter()
     end
     Follow()
     R.Draw()
-    local _, kind = GetInstanceInfo()
     for _, event in ipairs({ "UNIT_MODEL_CHANGED_GUID", "UNIT_NAME_UPDATE_GUID" }) do
         if kind == "pvp" then hub:UnregisterEvent(event) else hub:RegisterEvent(event) end
     end
+    R.ReadLog()
+    namesOf = nil -- R.open decides who is looked for
     if kind ~= "pvp" then LookSoon() end
 end
 
@@ -225,6 +256,7 @@ hub:SetScript("OnEvent", function(_, event, guid, visible)
         Enter()
     elseif byGUID[guid] then
         local e = byGUID[guid]
+        if e.killed then return end -- its corpse
         if event == "UNIT_HEALTH" then
             if UnitIsDead(guid) then Died(e) end
         elseif visible ~= e.visible then

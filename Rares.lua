@@ -1,8 +1,8 @@
 -- RareFinder: the rares of each zone, by the zone's area ID (C_Map.GetBestMapForUnit).
 -- Only names to look for (Find.lua) and to list at the minimap button: a card always comes
 -- from the living creature, and a rare that is missing here is learned when you meet it.
--- 443 names in 63 zones, from a quest database for the server (2026-12-29). The zones are the
--- server's own (AreaTable.dbc). The 96 of these rares that the client had met by then
+-- 443 names in 63 zones, from a quest database for the server (2026-12-30). The zones are the
+-- server's own (AreaTable.dbc). The 102 of these rares that the client had met by then
 -- (creaturecache.wdb) all match in name and rank; the others are UNVERIFIED until met.
 local _, R = ...
 R.RARES = {

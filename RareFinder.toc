@@ -1,6 +1,6 @@
 ## Interface: 11200
 ## Title: |cffff9e38RareFinder|r |cffffd6a8[Fostercare5988]|r
-## Notes: A card for every rare creature around you, with the distance and an arrow to it, and a sound you can switch off. /rares
+## Notes: A card for every rare creature around you, and for those with a quest drop: the distance, an arrow to it and its respawn time, with a sound you can switch off. /rares
 ## Author: Fostercare5988
 ## X-Maintainer: Fostercare5988
 ## Version: 1.0.0
@@ -9,6 +9,9 @@
 ## LoadSavedVariablesFirst: 1
 Core.lua
 Rares.lua
+Drops.lua
+Respawn.lua
+Quests.lua
 Card.lua
 Find.lua
 Minimap.lua
