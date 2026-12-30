@@ -3,7 +3,7 @@
 ## Notes: A card for every rare creature around you, and for those with a quest drop: the distance, an arrow to it and its respawn time, with a sound you can switch off. /rares
 ## Author: Fostercare5988
 ## X-Maintainer: Fostercare5988
-## Version: 1.0.0
+## Version: 1.1.0
 ## IconTexture: Interface\AddOns\RareFinder\media\RareFinder-Icon
 ## SavedVariables: RareFinderDB
 ## LoadSavedVariablesFirst: 1
